@@ -1,5 +1,5 @@
 import { connection, NextResponse } from "next/server";
-import { prisma, toApi } from "@/lib/db";
+import { isObjectId, prisma, toApi } from "@/lib/db";
 
 export async function GET() {
   await connection();
@@ -9,10 +9,10 @@ export async function GET() {
 
 export async function POST(request: Request) {
   const body = await request.json();
-  const propertyId = Number(body.property_id);
+  const propertyId = body.property_id;
   const capacity = Number(body.capacity);
   const rent = Number(body.rent);
-  if (!propertyId || !body.name?.trim() || !Number.isInteger(capacity) || capacity < 1 || capacity > 100 || !Number.isSafeInteger(rent) || rent < 0) {
+  if (!isObjectId(propertyId) || !body.name?.trim() || !Number.isInteger(capacity) || capacity < 1 || capacity > 100 || !Number.isSafeInteger(rent) || rent < 0) {
     return NextResponse.json({ error: "Property, room name, positive capacity, and valid rent are required" }, { status: 400 });
   }
   if (!await prisma.property.findUnique({ where: { id: propertyId }, select: { id: true } })) {
@@ -38,8 +38,8 @@ export async function POST(request: Request) {
 
 export async function PATCH(request: Request) {
   const body = await request.json();
-  const id = Number(body.id);
-  if (!Number.isInteger(id) || id < 1 || !["Available","Maintenance"].includes(body.status)) {
+  const id = body.id;
+  if (!isObjectId(id) || !["Available","Maintenance"].includes(body.status)) {
     return NextResponse.json({ error: "Valid room and room status are required" }, { status: 400 });
   }
   const room = await prisma.room.findUnique({ where: { id }, select: { id: true, occupied: true, reserved: true, capacity: true } });

@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
 
 declare global {
@@ -7,19 +5,10 @@ declare global {
 }
 
 function createPrismaClient() {
-  const connectionString = process.env.DATABASE_URL;
-  if (!connectionString) {
-    throw new Error("DATABASE_URL is required. Configure a PostgreSQL connection before using the app.");
+  if (!process.env.MONGODB_URI) {
+    throw new Error("MONGODB_URI is required. Configure a MongoDB connection before using the app.");
   }
-
-  const sslEnabled = process.env.DATABASE_SSL === "true";
-  const caPath = process.env.DATABASE_SSL_CA;
-  const ssl = sslEnabled
-    ? { rejectUnauthorized: true, ...(caPath ? { ca: readFileSync(caPath, "utf8") } : {}) }
-    : undefined;
-
-  const adapter = new PrismaPg({ connectionString, ssl });
-  return new PrismaClient({ adapter });
+  return new PrismaClient();
 }
 
 function getPrismaClient() {
@@ -34,6 +23,10 @@ export const prisma = new Proxy({} as PrismaClient, {
     return typeof value === "function" ? value.bind(client) : value;
   },
 });
+
+export function isObjectId(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f\d]{24}$/i.test(value);
+}
 
 const dateOnlyFields = new Set(["date", "checkIn", "dueDate", "fromDate", "toDate"]);
 

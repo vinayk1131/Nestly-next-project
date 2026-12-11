@@ -1,5 +1,5 @@
 import { connection, NextResponse } from "next/server";
-import { prisma, toApi } from "@/lib/db";
+import { isObjectId, prisma, toApi } from "@/lib/db";
 
 const isValidDate = (value: unknown) => typeof value === "string" &&
   /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
@@ -12,8 +12,11 @@ export async function GET() {
 
 export async function POST(request: Request) {
   const body = await request.json();
+  if (!isObjectId(body.resident_id)) {
+    return NextResponse.json({ error: "Select a resident, valid date range, and reason" }, { status: 400 });
+  }
   const resident = await prisma.resident.findFirst({
-    where: { id: Number(body.resident_id), status: "Active" },
+    where: { id: body.resident_id, status: "Active" },
     select: { id: true, name: true },
   });
   if (!resident || !isValidDate(body.from_date) || !isValidDate(body.to_date) ||
@@ -37,8 +40,8 @@ export async function POST(request: Request) {
 
 export async function PATCH(request: Request) {
   const body = await request.json();
-  const id = Number(body.id);
-  if (!Number.isInteger(id) || id < 1 || !["Approved", "Rejected"].includes(body.status)) {
+  const id = body.id;
+  if (!isObjectId(id) || !["Approved", "Rejected"].includes(body.status)) {
     return NextResponse.json({ error: "A valid leave request and review status are required" }, { status: 400 });
   }
   const result = await prisma.leaveRequest.updateMany({

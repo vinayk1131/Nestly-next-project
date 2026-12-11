@@ -1,5 +1,5 @@
 import { connection, NextResponse } from "next/server";
-import { prisma, toApi } from "@/lib/db";
+import { isObjectId, prisma, toApi } from "@/lib/db";
 
 const today = () => new Date().toISOString().slice(0, 10);
 const isValidDate = (value: unknown) => typeof value === "string" &&
@@ -13,8 +13,11 @@ export async function GET() {
 
 export async function POST(request: Request) {
   const body = await request.json();
+  if (!isObjectId(body.resident_id)) {
+    return NextResponse.json({ error: "Choose an active resident and valid attendance status and date" }, { status: 400 });
+  }
   const resident = await prisma.resident.findFirst({
-    where: { id: Number(body.resident_id), status: "Active" },
+    where: { id: body.resident_id, status: "Active" },
     select: { id: true, name: true },
   });
   const date = body.date || today();

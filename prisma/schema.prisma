@@ -3,11 +3,12 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
+  provider = "mongodb"
+  url      = env("MONGODB_URI")
 }
 
 model Property {
-  id        Int    @id @default(autoincrement())
+  id        String @id @default(auto()) @map("_id") @db.ObjectId
   name      String @unique
   address   String
   city      String
@@ -19,8 +20,8 @@ model Property {
 }
 
 model Room {
-  id         Int      @id @default(autoincrement())
-  propertyId Int      @map("property_id")
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  propertyId String   @map("property_id") @db.ObjectId
   name       String
   capacity   Int
   occupied   Int      @default(0)
@@ -34,7 +35,7 @@ model Room {
 }
 
 model Resident {
-  id                 Int                 @id @default(autoincrement())
+  id                 String              @id @default(auto()) @map("_id") @db.ObjectId
   name               String
   phone              String              @unique
   email              String?
@@ -54,13 +55,13 @@ model Resident {
 }
 
 model Payment {
-  id          Int       @id @default(autoincrement())
-  residentId  Int?      @map("resident_id")
+  id          String    @id @default(auto()) @map("_id") @db.ObjectId
+  residentId  String?   @map("resident_id") @db.ObjectId
   residentName String  @map("resident_name")
   amount      Int
   method      String
   status      String    @default("Completed")
-  date        DateTime  @db.Date
+  date        DateTime
   reference   String?   @unique
   resident    Resident? @relation(fields: [residentId], references: [id])
 
@@ -68,32 +69,32 @@ model Payment {
 }
 
 model Complaint {
-  id           Int      @id @default(autoincrement())
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
   residentName String   @map("resident_name")
   category     String
   title        String
   status       String   @default("Open")
   priority     String   @default("Medium")
-  date         DateTime @db.Date
+  date         DateTime
 
   @@map("complaints")
 }
 
 model Setting {
-  key   String @id
+  key   String @id @map("_id")
   value String
 
   @@map("settings")
 }
 
 model Invoice {
-  id           Int      @id @default(autoincrement())
-  residentId   Int      @map("resident_id")
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  residentId   String   @map("resident_id") @db.ObjectId
   residentName String   @map("resident_name")
   cycle        String
   amount       Int
   paidAmount   Int      @default(0) @map("paid_amount")
-  dueDate      DateTime @map("due_date") @db.Date
+  dueDate      DateTime @map("due_date")
   status       String   @default("Due")
   resident     Resident @relation(fields: [residentId], references: [id])
 
@@ -102,21 +103,21 @@ model Invoice {
 }
 
 model Expense {
-  id          Int      @id @default(autoincrement())
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
   category    String
   description String
   amount      Int
   vendor      String   @default("")
-  date        DateTime @db.Date
+  date        DateTime
 
   @@map("expenses")
 }
 
 model Attendance {
-  id           Int      @id @default(autoincrement())
-  residentId   Int      @map("resident_id")
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  residentId   String   @map("resident_id") @db.ObjectId
   residentName String   @map("resident_name")
-  date         DateTime @db.Date
+  date         DateTime
   status       String
   note         String   @default("")
   resident     Resident @relation(fields: [residentId], references: [id])
@@ -126,52 +127,70 @@ model Attendance {
 }
 
 model LeaveRequest {
-  id           Int      @id @default(autoincrement())
-  residentId   Int      @map("resident_id")
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  residentId   String   @map("resident_id") @db.ObjectId
   residentName String   @map("resident_name")
-  fromDate     DateTime @map("from_date") @db.Date
-  toDate       DateTime @map("to_date") @db.Date
+  fromDate     DateTime @map("from_date")
+  toDate       DateTime @map("to_date")
   reason       String
   status       String   @default("Pending")
-  createdAt    DateTime @map("created_at") @db.Timestamptz
+  createdAt    DateTime @map("created_at")
   resident     Resident @relation(fields: [residentId], references: [id])
 
   @@map("leave_requests")
 }
 
 model Visitor {
-  id           Int       @id @default(autoincrement())
+  id           String    @id @default(auto()) @map("_id") @db.ObjectId
   visitorName  String    @map("visitor_name")
   residentName String    @map("resident_name")
   phone        String    @default("")
   purpose      String    @default("")
-  entryTime    DateTime  @map("entry_time") @db.Timestamptz
-  exitTime     DateTime? @map("exit_time") @db.Timestamptz
+  entryTime    DateTime  @map("entry_time")
+  exitTime     DateTime? @map("exit_time")
   status       String    @default("Inside")
 
   @@map("visitors")
 }
 
 model AllocationHistory {
-  id           Int       @id @default(autoincrement())
-  residentId   Int       @map("resident_id")
+  id           String    @id @default(auto()) @map("_id") @db.ObjectId
+  residentId   String    @map("resident_id") @db.ObjectId
   action       String
   fromProperty String?   @map("from_property")
   fromRoom     String?   @map("from_room")
   toProperty   String?   @map("to_property")
   toRoom       String?   @map("to_room")
-  createdAt    DateTime  @map("created_at") @db.Timestamptz
+  createdAt    DateTime  @map("created_at")
   resident     Resident  @relation(fields: [residentId], references: [id])
 
   @@map("allocation_history")
 }
 
 model Announcement {
-  id        Int      @id @default(autoincrement())
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
   title     String
   message   String
   audience  String   @default("All residents")
-  createdAt DateTime @map("created_at") @db.Timestamptz
+  createdAt DateTime @map("created_at")
 
   @@map("announcements")
+}
+
+model ResidentImportJob {
+  id                String    @id @default(auto()) @map("_id") @db.ObjectId
+  status            String    @default("queued")
+  csv               String
+  fileName          String
+  fileSizeBytes     Int       @map("file_size_bytes")
+  notificationEmail String    @map("notification_email")
+  total             Int       @default(0)
+  imported          Int       @default(0)
+  skipped           Int       @default(0)
+  errors            String?
+  failureMessage    String?   @map("failure_message")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  completedAt       DateTime? @map("completed_at")
+
+  @@map("resident_import_jobs")
 }

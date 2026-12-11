@@ -26,23 +26,25 @@ export async function POST(request: Request) {
         select: { rent: true },
       });
       if (!room || room.rent <= 0) continue;
-      const inserted = await transaction.invoice.createMany({
-        data: [{
+      const existing = await transaction.invoice.findUnique({
+        where: { residentId_cycle: { residentId: resident.id, cycle } },
+        select: { id: true },
+      });
+      if (existing) continue;
+      await transaction.invoice.create({
+        data: {
           residentId: resident.id,
           residentName: resident.name,
           cycle,
           amount: room.rent,
           dueDate: new Date(`${cycle}-05T00:00:00.000Z`),
-        }],
-        skipDuplicates: true,
+        },
       });
-      if (inserted.count) {
-        created += inserted.count;
-        await transaction.resident.update({
-          where: { id: resident.id },
-          data: { balance: { increment: room.rent } },
-        });
-      }
+      created++;
+      await transaction.resident.update({
+        where: { id: resident.id },
+        data: { balance: { increment: room.rent } },
+      });
     }
     return { created, skipped: residents.length - created };
   });

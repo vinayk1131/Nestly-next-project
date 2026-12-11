@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { LARGE_IMPORT_FILE_BYTES, MAX_IMPORT_FILE_BYTES, MAX_IMPORT_RECORDS, shouldQueueImport } from "@/lib/import-policy";
 import {
   Bell, Building2, ChevronDown, CircleHelp, LayoutDashboard, Menu, Plus,
   ReceiptIndianRupee, Search, Settings, TicketCheck, Users, X,
@@ -9,17 +10,17 @@ import {
   DoorOpen, Megaphone
 } from "lucide-react";
 
-type Resident = { id:number; name:string; phone:string; email:string; room:string; property:string; status:string; balance:number; check_in:string; avatar:string };
-type Payment = { id:number; resident_name:string; amount:number; method:string; status:string; date:string; reference:string };
-type Complaint = { id:number; resident_name:string; category:string; title:string; status:string; priority:string; date:string };
-type Room = { id:number; property_id:number; name:string; capacity:number; occupied:number; reserved:number; status:string; rent:number };
-type Property = { id:number; name:string; address:string; city:string; total_beds:number; status:string };
-type Invoice = { id:number; resident_id:number; resident_name:string; cycle:string; amount:number; paid_amount:number; due_date:string; status:string };
-type Expense = { id:number; category:string; description:string; amount:number; vendor:string; date:string };
-type Attendance = { id:number; resident_id:number; resident_name:string; date:string; status:string; note:string };
-type LeaveRequest = { id:number; resident_id:number; resident_name:string; from_date:string; to_date:string; reason:string; status:string };
-type Visitor = { id:number; visitor_name:string; resident_name:string; phone:string; purpose:string; entry_time:string; exit_time:string|null; status:string };
-type Announcement = { id:number; title:string; message:string; audience:string; created_at:string };
+type Resident = { id:string; name:string; phone:string; email:string; room:string; property:string; status:string; balance:number; check_in:string; avatar:string };
+type Payment = { id:string; resident_name:string; amount:number; method:string; status:string; date:string; reference:string };
+type Complaint = { id:string; resident_name:string; category:string; title:string; status:string; priority:string; date:string };
+type Room = { id:string; property_id:string; name:string; capacity:number; occupied:number; reserved:number; status:string; rent:number };
+type Property = { id:string; name:string; address:string; city:string; total_beds:number; status:string };
+type Invoice = { id:string; resident_id:string; resident_name:string; cycle:string; amount:number; paid_amount:number; due_date:string; status:string };
+type Expense = { id:string; category:string; description:string; amount:number; vendor:string; date:string };
+type Attendance = { id:string; resident_id:string; resident_name:string; date:string; status:string; note:string };
+type LeaveRequest = { id:string; resident_id:string; resident_name:string; from_date:string; to_date:string; reason:string; status:string };
+type Visitor = { id:string; visitor_name:string; resident_name:string; phone:string; purpose:string; entry_time:string; exit_time:string|null; status:string };
+type Announcement = { id:string; title:string; message:string; audience:string; created_at:string };
 
 const nav = [
   {label:"Overview", icon:LayoutDashboard},
@@ -55,7 +56,7 @@ export default function Home() {
   const [search, setSearch] = useState("");
   const [notice, setNotice] = useState("");
   const [showNotifications, setShowNotifications] = useState(false);
-  const [selectedProperty, setSelectedProperty] = useState<number | null>(null);
+  const [selectedProperty, setSelectedProperty] = useState<string | null>(null);
   const [transferResident, setTransferResident] = useState<Resident | null>(null);
 
   async function load() {
@@ -127,7 +128,7 @@ export default function Home() {
     setTimeout(() => setNotice(""), 3000);
   }
 
-  async function updateComplaint(id:number, status:string) {
+  async function updateComplaint(id:string, status:string) {
     const res = await fetch("/api/complaints", {
       method:"PATCH", headers:{ "Content-Type":"application/json" }, body:JSON.stringify({id,status})
     });
@@ -141,7 +142,7 @@ export default function Home() {
     setTimeout(() => setNotice(""), 3000);
   }
 
-  async function updateResident(id:number,status:string) {
+  async function updateResident(id:string,status:string) {
     const res=await fetch("/api/residents",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,status})});
     const data=await res.json();
     if(!res.ok){setNotice(data.error||"Could not update resident");return;}
@@ -163,7 +164,7 @@ export default function Home() {
     setTimeout(()=>setNotice(""),3000);
   }
 
-  async function updateRoom(id:number,status:string) {
+  async function updateRoom(id:string,status:string) {
     const res=await fetch("/api/rooms",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,status})});
     const data=await res.json();
     if(!res.ok){setNotice(data.error||"Could not update room");return;}
@@ -184,7 +185,7 @@ export default function Home() {
     setTimeout(()=>setNotice(""),3000);
   }
 
-  async function runOperationAction(id:number,action:"review-leave"|"visitor-exit",status?:string) {
+  async function runOperationAction(id:string,action:"review-leave"|"visitor-exit",status?:string) {
     const isLeaveReview=action==="review-leave";
     const res=await fetch(isLeaveReview?"/api/leaves":"/api/visitors",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(isLeaveReview?{id,status}:{id})});
     const data=await res.json();
@@ -328,7 +329,7 @@ function PageHead({title, subtitle, action}: {title:string; subtitle:string; act
 
 function Overview({residents,payments,complaints,rooms,properties,occupiedBeds,sellableBeds,overdue,setActive,search,onMore}:{residents:Resident[];payments:Payment[];complaints:Complaint[];rooms:Room[];properties:Property[];occupiedBeds:number;sellableBeds:number;overdue:number;setActive:(v:string)=>void;search:string;onMore:()=>void}) {
   const occupancy = sellableBeds ? Math.round((occupiedBeds/sellableBeds)*100) : 0;
-  const recent = [...payments].sort((a,b) => b.id-a.id).slice(0,4);
+  const recent = [...payments].sort((a,b) => b.id.localeCompare(a.id)).slice(0,4);
   const pendingResidents=residents.filter(r=>r.status==="Pending");
   const urgentComplaint=complaints.find(c=>c.status!=="Resolved"&&c.priority==="High");
   const availableRoom=rooms.find(r=>r.occupied<r.capacity);
@@ -400,7 +401,7 @@ function Status({status}:{status:string}) {
   return <span className={`status ${key}`}>{status}</span>;
 }
 
-function ResidentsView({residents,search,setModal,setImport,onTransfer,exportRows,onUpdate}:{residents:Resident[];search:string;setModal:()=>void;setImport:()=>void;onTransfer:(resident:Resident)=>void;exportRows:(filename:string,headers:string[],rows:string[][])=>void;onUpdate:(id:number,status:string)=>void}) {
+function ResidentsView({residents,search,setModal,setImport,onTransfer,exportRows,onUpdate}:{residents:Resident[];search:string;setModal:()=>void;setImport:()=>void;onTransfer:(resident:Resident)=>void;exportRows:(filename:string,headers:string[],rows:string[][])=>void;onUpdate:(id:string,status:string)=>void}) {
   const [filter, setFilter] = useState("All residents");
   const [dueOnly, setDueOnly] = useState(false);
   const filtered = residents.filter(r => `${r.name} ${r.room} ${r.property} ${r.phone} ${r.email}`.toLowerCase().includes(search.toLowerCase()))
@@ -417,13 +418,13 @@ function ResidentsView({residents,search,setModal,setImport,onTransfer,exportRow
   </>;
 }
 
-function PropertiesView({properties,rooms,search,onAdd,onManage}:{properties:Property[];rooms:Room[];search:string;onAdd:()=>void;onManage:(id:number)=>void}) {
+function PropertiesView({properties,rooms,search,onAdd,onManage}:{properties:Property[];rooms:Room[];search:string;onAdd:()=>void;onManage:(id:string)=>void}) {
   const filtered=properties.filter(p=>`${p.name} ${p.address} ${p.city}`.toLowerCase().includes(search.toLowerCase()));
   return <><PageHead title="Properties" subtitle="Manage your hostel and PG portfolio" action={<button className="primary-button" onClick={onAdd}><Plus size={17}/> Add property</button>}/><div className="property-grid">{filtered.map(p => {const propertyRooms=rooms.filter(room=>room.property_id===p.id);const sellable=propertyRooms.filter(room=>room.status!=="Maintenance");const capacity=sellable.reduce((sum,room)=>sum+room.capacity,0);const occupied=sellable.reduce((sum,room)=>sum+room.occupied,0);const maintenance=propertyRooms.filter(room=>room.status==="Maintenance").reduce((sum,room)=>sum+room.capacity,0);return <div className="card property-card" key={p.id}><div className="property-icon"><Building2 size={22}/></div><div className="property-status"><Status status={p.status}/></div><h2>{p.name}</h2><p>{p.address}, {p.city}</p><div className="property-stats"><div><strong>{p.total_beds}</strong><span>Total beds</span></div><div><strong>{occupied}</strong><span>Occupied</span></div><div><strong>{Math.max(0,capacity-occupied)}</strong><span>Sellable vacant</span></div></div><p className="property-maintenance">{maintenance} beds under maintenance</p><button className="text-button" onClick={()=>onManage(p.id)}>Manage rooms <ArrowUpRight size={15}/></button></div>})}</div></>;
 }
 
-function RoomsView({rooms,properties,selectedProperty,onPropertyChange,onAdd,onUpdate}:{rooms:Room[];properties:Property[];selectedProperty:number|null;onPropertyChange:(id:number|null)=>void;onAdd:()=>void;onUpdate:(id:number,status:string)=>void}) {
-  return <><PageHead title="Rooms & Beds" subtitle="Live inventory, occupancy and maintenance blocks" action={<button className="primary-button" onClick={onAdd}><Plus size={17}/> Add room</button>}/><div className="room-filters"><label>Property<select value={selectedProperty ?? ""} onChange={e=>onPropertyChange(e.target.value ? Number(e.target.value) : null)}><option value="">All properties</option>{properties.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label></div><div className="room-grid">{rooms.map(r => <div className="card room-card" key={r.id}><div className="room-head"><div><h2>Room {r.name}</h2><small>{r.status}</small></div><button className="secondary-button room-status-action" onClick={()=>onUpdate(r.id,r.status==="Maintenance"?"Available":"Maintenance")}>{r.status==="Maintenance"?"Reopen":"Block room"}</button></div><div className="bed-row">{Array.from({length:r.capacity}).map((_,i)=><span key={i} className={i < r.occupied ? "bed occupied" : i<r.occupied+r.reserved?"bed reserved":r.status==="Maintenance"?"bed blocked":"bed"} title={i<r.occupied?"Occupied":i<r.occupied+r.reserved?"Reserved":r.status==="Maintenance"?"Blocked for maintenance":"Available"}><BedDouble size={18}/></span>)}</div><div className="room-foot"><span>{r.occupied} occupied · {r.reserved} reserved of {r.capacity}</span><strong>{inr(r.rent)}</strong></div></div>)}</div></>;
+function RoomsView({rooms,properties,selectedProperty,onPropertyChange,onAdd,onUpdate}:{rooms:Room[];properties:Property[];selectedProperty:string|null;onPropertyChange:(id:string|null)=>void;onAdd:()=>void;onUpdate:(id:string,status:string)=>void}) {
+  return <><PageHead title="Rooms & Beds" subtitle="Live inventory, occupancy and maintenance blocks" action={<button className="primary-button" onClick={onAdd}><Plus size={17}/> Add room</button>}/><div className="room-filters"><label>Property<select value={selectedProperty ?? ""} onChange={e=>onPropertyChange(e.target.value || null)}><option value="">All properties</option>{properties.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label></div><div className="room-grid">{rooms.map(r => <div className="card room-card" key={r.id}><div className="room-head"><div><h2>Room {r.name}</h2><small>{r.status}</small></div><button className="secondary-button room-status-action" onClick={()=>onUpdate(r.id,r.status==="Maintenance"?"Available":"Maintenance")}>{r.status==="Maintenance"?"Reopen":"Block room"}</button></div><div className="bed-row">{Array.from({length:r.capacity}).map((_,i)=><span key={i} className={i < r.occupied ? "bed occupied" : i<r.occupied+r.reserved?"bed reserved":r.status==="Maintenance"?"bed blocked":"bed"} title={i<r.occupied?"Occupied":i<r.occupied+r.reserved?"Reserved":r.status==="Maintenance"?"Blocked for maintenance":"Available"}><BedDouble size={18}/></span>)}</div><div className="room-foot"><span>{r.occupied} occupied · {r.reserved} reserved of {r.capacity}</span><strong>{inr(r.rent)}</strong></div></div>)}</div></>;
 }
 
 function FinanceView({payments,residents,search,setModal,exportRows,invoices,expenses,onGenerate,onExpense}:{payments:Payment[];residents:Resident[];search:string;setModal:()=>void;exportRows:(filename:string,headers:string[],rows:string[][])=>void;invoices:Invoice[];expenses:Expense[];onGenerate:(cycle:string)=>void;onExpense:()=>void}) {
@@ -434,11 +435,11 @@ function FinanceView({payments,residents,search,setModal,exportRows,invoices,exp
   return <><PageHead title="Finance" subtitle="Payments, invoices, dues and operating expenses" action={<div className="head-actions"><button className="secondary-button" onClick={onExpense}><Plus size={16}/> Expense</button><button className="primary-button" onClick={setModal}><Plus size={17}/> Record payment</button></div>}/><section className="metrics-grid"><Metric label="Collected" value={inr(collected)} detail="Recorded completed payments" tone="green" icon={<IndianRupee size={20}/>}/><Metric label="Pending payments" value={inr(filteredPayments.filter(p=>p.status==="Pending").reduce((s,p)=>s+p.amount,0))} detail="Awaiting confirmation" tone="orange" icon={<Clock3 size={20}/>}/><Metric label="Outstanding resident balances" value={inr(residents.reduce((s,r)=>s+r.balance,0))} detail="Current total resident balance" tone="red" icon={<ReceiptIndianRupee size={20}/>}/></section><div className="card table-card full-table"><div className="table-tools"><div className="filter-tabs">{(["Payments","Invoices","Expenses"] as const).map(x=><button key={x} className={tab===x?"active":""} onClick={()=>setTab(x)}>{x}</button>)}</div>{tab==="Invoices"?<div className="inline-controls"><input aria-label="Billing month" type="month" value={cycle} onChange={e=>setCycle(e.target.value)}/><button className="primary-button" onClick={()=>onGenerate(cycle)}><ReceiptIndianRupee size={15}/> Generate invoices</button></div>:tab==="Payments"?<button className="secondary-button" onClick={()=>exportRows("nestly-payments.csv",["Resident","Reference","Method","Amount","Status","Date"],filteredPayments.map(p=>[p.resident_name,p.reference,p.method,String(p.amount),p.status,p.date]))}><Download size={16}/> Export</button>:<button className="secondary-button" onClick={()=>exportRows("nestly-expenses.csv",["Category","Description","Amount","Vendor","Date"],expenses.map(e=>[e.category,e.description,String(e.amount),e.vendor,e.date]))}><Download size={16}/> Export</button>}</div>{tab==="Payments"?<div className="table-wrap"><table><thead><tr><th>Resident</th><th>Reference</th><th>Method</th><th>Amount</th><th>Status</th><th>Date</th></tr></thead><tbody>{filteredPayments.map(p=><tr key={p.id}><td><strong>{p.resident_name}</strong></td><td>{p.reference}</td><td>{p.method}</td><td><strong>{inr(p.amount)}</strong></td><td><Status status={p.status}/></td><td>{p.date}</td></tr>)}</tbody></table></div>:tab==="Invoices"?<div className="table-wrap"><table><thead><tr><th>Resident</th><th>Cycle</th><th>Due date</th><th>Amount</th><th>Paid</th><th>Status</th></tr></thead><tbody>{invoices.map(i=><tr key={i.id}><td>{i.resident_name}</td><td>{i.cycle}</td><td>{i.due_date}</td><td>{inr(i.amount)}</td><td>{inr(i.paid_amount)}</td><td><Status status={i.status}/></td></tr>)}</tbody></table></div>:<div className="table-wrap"><table><thead><tr><th>Category</th><th>Description</th><th>Vendor</th><th>Amount</th><th>Date</th></tr></thead><tbody>{expenses.map(e=><tr key={e.id}><td>{e.category}</td><td>{e.description}</td><td>{e.vendor||"—"}</td><td>{inr(e.amount)}</td><td>{e.date}</td></tr>)}</tbody></table></div>}</div></>;
 }
 
-function MaintenanceView({complaints,setModal,onUpdate}:{complaints:Complaint[];setModal:()=>void;onUpdate:(id:number,status:string)=>void}) {
+function MaintenanceView({complaints,setModal,onUpdate}:{complaints:Complaint[];setModal:()=>void;onUpdate:(id:string,status:string)=>void}) {
   return <><PageHead title="Maintenance" subtitle="Track repairs and resident complaints" action={<button className="primary-button" onClick={setModal}><Plus size={17}/> New complaint</button>}/><div className="complaint-grid">{complaints.map(c=><div className="card complaint-card" key={c.id}><div className="complaint-head"><span className={`priority-badge ${c.priority.toLowerCase()}`}>{c.priority}</span><Status status={c.status}/></div><h2>{c.title}</h2><p>{c.category} · {c.resident_name}</p><div className="complaint-foot"><span><Clock3 size={14}/> {c.date}</span>{c.status!=="Resolved"&&<button onClick={()=>onUpdate(c.id,c.status==="Open"?"In progress":"Resolved")}>{c.status==="Open"?"Start work":"Mark resolved"}</button>}</div></div>)}</div></>;
 }
 
-function OperationsView({residents,attendance,leaves,visitors,onAction,onAddAttendance,onAddLeave,onAddVisitor}:{residents:Resident[];attendance:Attendance[];leaves:LeaveRequest[];visitors:Visitor[];onAction:(id:number,action:"review-leave"|"visitor-exit",status?:string)=>void;onAddAttendance:()=>void;onAddLeave:()=>void;onAddVisitor:()=>void}) {
+function OperationsView({residents,attendance,leaves,visitors,onAction,onAddAttendance,onAddLeave,onAddVisitor}:{residents:Resident[];attendance:Attendance[];leaves:LeaveRequest[];visitors:Visitor[];onAction:(id:string,action:"review-leave"|"visitor-exit",status?:string)=>void;onAddAttendance:()=>void;onAddLeave:()=>void;onAddVisitor:()=>void}) {
   const [tab,setTab]=useState<"Attendance"|"Leave"|"Visitors">("Attendance");
   return <><PageHead title="Daily operations" subtitle={`Roll call for ${residents.filter(r=>r.status==="Active").length} active residents · Leave approvals · Gate register`} action={<div className="head-actions"><button className="secondary-button" onClick={onAddLeave}>Request leave</button><button className="primary-button" onClick={tab==="Visitors"?onAddVisitor:onAddAttendance}><Plus size={16}/>{tab==="Visitors"?"Register visitor":"Mark attendance"}</button></div>}/><div className="card table-card full-table"><div className="table-tools"><div className="filter-tabs">{(["Attendance","Leave","Visitors"] as const).map(x=><button key={x} className={tab===x?"active":""} onClick={()=>setTab(x)}>{x}</button>)}</div><span className="muted">{tab==="Attendance"?"Daily roll call":tab==="Leave"?"Requests awaiting warden review":"People currently on premises"}</span></div>{tab==="Attendance"?<div className="table-wrap"><table><thead><tr><th>Resident</th><th>Date</th><th>Status</th><th>Note</th></tr></thead><tbody>{attendance.map(a=><tr key={a.id}><td>{a.resident_name}</td><td>{a.date}</td><td><Status status={a.status}/></td><td>{a.note||"—"}</td></tr>)}</tbody></table></div>:tab==="Leave"?<div className="table-wrap"><table><thead><tr><th>Resident</th><th>Dates</th><th>Reason</th><th>Status</th><th>Review</th></tr></thead><tbody>{leaves.map(l=><tr key={l.id}><td>{l.resident_name}</td><td>{l.from_date} – {l.to_date}</td><td>{l.reason}</td><td><Status status={l.status}/></td><td>{l.status==="Pending"?<div className="row-actions"><button className="text-button" onClick={()=>onAction(l.id,"review-leave","Approved")}>Approve</button><button className="text-button danger" onClick={()=>onAction(l.id,"review-leave","Rejected")}>Reject</button></div>:"—"}</td></tr>)}</tbody></table></div>:<div className="table-wrap"><table><thead><tr><th>Visitor</th><th>Host</th><th>Purpose</th><th>Entry</th><th>Status</th><th>Action</th></tr></thead><tbody>{visitors.map(v=><tr key={v.id}><td>{v.visitor_name}<small className="table-sub">{v.phone}</small></td><td>{v.resident_name}</td><td>{v.purpose||"—"}</td><td>{new Date(v.entry_time).toLocaleString("en-IN")}</td><td><Status status={v.status}/></td><td>{v.status==="Inside"?<button className="text-button" onClick={()=>onAction(v.id,"visitor-exit")}>Check out</button>:"—"}</td></tr>)}</tbody></table></div>}</div><div className="notice-banner"><DoorOpen size={18}/><span>Visitor entries and leave approvals are stored in the local demo database. Verify identity and follow your property’s manual safeguarding process.</span></div></>;
 }
@@ -524,7 +525,7 @@ function RoomForm({properties,onSubmit,onCancel}:{properties:Property[];onSubmit
   return <form className="form" onSubmit={e=>{e.preventDefault();onSubmit(e.currentTarget)}}><div className="form-grid"><label className="full">Property<select name="property_id" required>{properties.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label>Room name<input name="name" required placeholder="e.g. A-104"/></label><label>Bed capacity<input name="capacity" type="number" min="1" max="100" defaultValue="2" required/></label><label>Monthly rent per bed (₹)<input name="rent" type="number" min="0" step="1" defaultValue="10000" required/></label></div><div className="modal-actions"><button type="button" className="secondary-button" onClick={onCancel}>Cancel</button><button type="submit" className="primary-button">Add room</button></div></form>;
 }
 function HelpPanel({onClose}:{onClose:()=>void}) {
-  return <div className="help-panel"><p>Use the sidebar to manage residents, rooms, payments, and maintenance requests.</p><p>Records are stored in the configured PostgreSQL database.</p><a href="mailto:support@nestly.example">Email support</a><div className="modal-actions"><button className="primary-button" onClick={onClose}>Got it</button></div></div>;
+  return <div className="help-panel"><p>Use the sidebar to manage residents, rooms, payments, and maintenance requests.</p><p>Records are stored in the configured MongoDB database.</p><a href="mailto:support@nestly.example">Email support</a><div className="modal-actions"><button className="primary-button" onClick={onClose}>Got it</button></div></div>;
 }
 function ExpenseForm({onSubmit,onCancel}:{onSubmit:(form:HTMLFormElement)=>void;onCancel:()=>void}) {
   return <form className="form" onSubmit={e=>{e.preventDefault();onSubmit(e.currentTarget)}}><div className="form-grid"><label>Category<select name="category"><option>Utilities</option><option>Maintenance</option><option>Food & mess</option><option>Housekeeping</option><option>Supplies</option><option>Other</option></select></label><label>Amount (₹)<input name="amount" type="number" min="1" step="1" required/></label><label className="full">Description<input name="description" required/></label><label className="full">Vendor / payee<input name="vendor"/></label></div><div className="modal-actions"><button type="button" className="secondary-button" onClick={onCancel}>Cancel</button><button type="submit" className="primary-button">Record expense</button></div></form>;
@@ -569,8 +570,50 @@ function ResidentImport({onCancel,onImported}:{onCancel:()=>void;onImported:(cou
   const [valid,setValid]=useState<number|null>(null);
   const [error,setError]=useState("");
   const [busy,setBusy]=useState(false);
+  const [selectedFile,setSelectedFile]=useState<File|null>(null);
+  const [recordCount,setRecordCount]=useState(0);
+  const [background,setBackground]=useState(false);
+  const [notificationEmail,setNotificationEmail]=useState("");
+  const [jobId,setJobId]=useState("");
+  const [jobMessage,setJobMessage]=useState("");
+
+  useEffect(()=>{
+    if(!jobId)return;
+    let active=true;
+    let timer:ReturnType<typeof setTimeout>;
+    const poll=async()=>{
+      try{
+        const response=await fetch(`/api/import?jobId=${encodeURIComponent(jobId)}`,{cache:"no-store"});
+        const result=await response.json();
+        if(!response.ok)throw new Error(result.error||"Could not check import status");
+        if(!active)return;
+        if(result.status==="completed"){
+          onImported(result.imported);
+          return;
+        }
+        if(result.status==="failed"){
+          setError(result.failureMessage||"Background import failed. Check your email for details.");
+          setBusy(false);
+          setJobId("");
+          return;
+        }
+        setJobMessage(result.total?`Processing ${result.imported} of ${result.total} records`:`Import ${result.status}…`);
+      }catch(cause){
+        if(!active)return;
+        setJobMessage(cause instanceof Error?cause.message:"Checking import status…");
+      }
+      if(active)timer=setTimeout(()=>void poll(),2000);
+    };
+    timer=setTimeout(()=>void poll(),1500);
+    return ()=>{active=false;clearTimeout(timer)};
+  },[jobId,onImported]);
+
   async function preview(file:File) {
     setError("");setValid(null);setRows([]);setErrors([]);
+    setSelectedFile(file);setRecordCount(0);setBackground(false);setJobId("");setJobMessage("");setBusy(false);
+    if(file.size===0){setError("Choose a non-empty CSV file");return;}
+    if(file.size>MAX_IMPORT_FILE_BYTES){setError("Background imports are limited to 8 MiB per file");return;}
+    if(file.size>=LARGE_IMPORT_FILE_BYTES){setBackground(true);return;}
     try {
       const raw=parseCsv(await file.text());
       const headers=raw.shift()?.map(value=>value.toLowerCase().replaceAll(" ","_"))||[];
@@ -578,6 +621,9 @@ function ResidentImport({onCancel,onImported}:{onCancel:()=>void;onImported:(cou
       const missing=required.filter(header=>!headers.includes(header));
       if(missing.length){setError(`Missing required CSV columns: ${missing.join(", ")}`);return;}
       const mapped=raw.map(values=>Object.fromEntries(headers.map((header,index)=>[header,values[index]||""])));
+      if(mapped.length>MAX_IMPORT_RECORDS){setError(`Imports are limited to ${MAX_IMPORT_RECORDS.toLocaleString()} records`);return;}
+      setRecordCount(mapped.length);
+      if(shouldQueueImport(file.size,mapped.length)){setBackground(true);setValid(mapped.length);return;}
       const response=await fetch("/api/import",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({rows:mapped})});
       const result=await response.json();
       if(!response.ok)throw new Error(result.error||"Could not validate file");
@@ -587,11 +633,24 @@ function ResidentImport({onCancel,onImported}:{onCancel:()=>void;onImported:(cou
   async function importValid() {
     setBusy(true);setError("");
     try{
+      if(background){
+        if(!selectedFile)throw new Error("Choose a CSV file first");
+        const form=new FormData();
+        form.set("file",selectedFile);
+        form.set("recordCount",String(recordCount));
+        form.set("notificationEmail",notificationEmail.trim());
+        const response=await fetch("/api/import",{method:"POST",body:form});
+        const result=await response.json();
+        if(!response.ok)throw new Error(result.error||"Could not queue resident import");
+        setJobId(result.jobId);
+        setJobMessage("Import queued; you can leave this window open or close it. We’ll email you when it finishes.");
+        return;
+      }
       const response=await fetch("/api/import",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({rows,commit:true})});
       const result=await response.json();
       if(!response.ok)throw new Error(result.error||"Could not import residents");
       onImported(result.imported);
     }catch(cause){setError(cause instanceof Error?cause.message:"Import failed");setBusy(false);}
   }
-  return <div className="form"><p className="import-instructions">CSV columns: <code>name, phone, property</code>; optional: <code>email, room, balance</code>. Phone numbers must be unique. Imports are added as pending residents.</p><label className="upload-field">Choose CSV file<input type="file" accept=".csv,text/csv" onChange={e=>{const file=e.target.files?.[0];if(file)void preview(file)}}/></label>{valid!==null&&<div className="import-summary"><strong>{valid} rows ready to import</strong><span>{errors.length} invalid rows will be skipped</span>{errors.slice(0,5).map(issue=><small key={`${issue.row}-${issue.message}`}>Row {issue.row}: {issue.message}</small>)}</div>}{error&&<p className="form-error">{error}</p>}<div className="modal-actions"><button type="button" className="secondary-button" onClick={onCancel}>Cancel</button><button type="button" className="primary-button" disabled={busy||!valid} onClick={importValid}>{busy?"Importing…":`Import ${valid??0} residents`}</button></div></div>;
+  return <div className="form"><p className="import-instructions">CSV columns: <code>name, phone, property</code>; optional: <code>email, room, balance</code>. Phone numbers must be unique. Imports are added as pending residents.</p><label className="upload-field">Choose CSV file<input type="file" accept=".csv,text/csv" onChange={e=>{const file=e.target.files?.[0];if(file)void preview(file)}}/></label>{background&&<><div className="import-summary"><strong>{recordCount?`${recordCount.toLocaleString()} records detected`:`Large CSV selected`}</strong><span>It will be validated and imported in the background.</span></div><label>Email for completion notice<input type="email" value={notificationEmail} onChange={e=>setNotificationEmail(e.target.value)} required/></label></>}{valid!==null&&!background&&<div className="import-summary"><strong>{valid} rows ready to import</strong><span>{errors.length} invalid rows will be skipped</span>{errors.slice(0,5).map(issue=><small key={`${issue.row}-${issue.message}`}>Row {issue.row}: {issue.message}</small>)}</div>}{jobMessage&&<p role="status">{jobMessage}</p>}{error&&<p className="form-error">{error}</p>}<div className="modal-actions"><button type="button" className="secondary-button" onClick={onCancel}>Cancel</button><button type="button" className="primary-button" disabled={busy||(background?(!selectedFile||!notificationEmail.trim()):(!valid))} onClick={importValid}>{busy?jobId?"Processing…":"Importing…":background?"Queue background import":`Import ${valid??0} residents`}</button></div></div>;
 }

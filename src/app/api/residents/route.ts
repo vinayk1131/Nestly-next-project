@@ -1,5 +1,5 @@
 import { connection, NextResponse } from "next/server";
-import { prisma, toApi } from "@/lib/db";
+import { isObjectId, prisma, toApi } from "@/lib/db";
 import type { Prisma } from "@prisma/client";
 
 async function findRoom(transaction: Prisma.TransactionClient, room: string, property: string) {
@@ -97,8 +97,8 @@ export async function POST(request: Request) {
 
 export async function PATCH(request: Request) {
   const body = await request.json();
-  const id = Number(body.id);
-  if (!Number.isInteger(id) || id < 1) return NextResponse.json({ error: "Valid resident is required" }, { status: 400 });
+  const id = body.id;
+  if (!isObjectId(id)) return NextResponse.json({ error: "Valid resident is required" }, { status: 400 });
 
   const result = await prisma.$transaction(async transaction => {
     const resident = await transaction.resident.findUnique({ where: { id } });
@@ -108,8 +108,8 @@ export async function PATCH(request: Request) {
       if (!["Active", "Notice given"].includes(resident.status)) {
         return { error: "Only checked-in residents can be transferred", status: 409 };
       }
-      const destinationId = Number(body.room_id);
-      if (!Number.isInteger(destinationId) || destinationId < 1) {
+      const destinationId = body.room_id;
+      if (!isObjectId(destinationId)) {
         return { error: "Choose a destination room", status: 400 };
       }
       const destination = await transaction.room.findUnique({

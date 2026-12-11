@@ -1,5 +1,5 @@
 import { connection, NextResponse } from "next/server";
-import { prisma, toApi } from "@/lib/db";
+import { isObjectId, prisma, toApi } from "@/lib/db";
 
 export async function GET() {
   await connection();
@@ -12,7 +12,7 @@ export async function POST(request: Request) {
   const amount = Number(body.amount);
   const status = body.status || "Completed";
   const method = body.method || "UPI";
-  if ((!body.resident_id && !body.resident_name) || !Number.isSafeInteger(amount) || amount <= 0 ||
+  if ((body.resident_id ? !isObjectId(body.resident_id) : !body.resident_name) || !Number.isSafeInteger(amount) || amount <= 0 ||
       !["Completed", "Pending"].includes(status) || !["UPI", "Bank transfer", "Cash", "Card"].includes(method)) {
     return NextResponse.json({ error: "Resident and valid amount are required" }, { status: 400 });
   }
@@ -20,7 +20,7 @@ export async function POST(request: Request) {
   try {
     const result = await prisma.$transaction(async transaction => {
       const resident = body.resident_id
-        ? await transaction.resident.findUnique({ where: { id: Number(body.resident_id) } })
+        ? await transaction.resident.findUnique({ where: { id: body.resident_id } })
         : await transaction.resident.findFirst({ where: { name: body.resident_name } });
       if (!resident) return { error: "Resident not found", status: 404 as const };
       const payment = await transaction.payment.create({

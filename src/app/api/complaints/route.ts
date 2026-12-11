@@ -1,5 +1,5 @@
 import { connection, NextResponse } from "next/server";
-import { prisma, toApi } from "@/lib/db";
+import { isObjectId, prisma, toApi } from "@/lib/db";
 
 export async function GET() {
   await connection();
@@ -30,10 +30,10 @@ export async function POST(request: Request) {
 
 export async function PATCH(request: Request) {
   const body = await request.json();
-  if (!Number.isInteger(Number(body.id)) || !["Open", "In progress", "Resolved"].includes(body.status)) {
+  if (!isObjectId(body.id) || !["Open", "In progress", "Resolved"].includes(body.status)) {
     return NextResponse.json({ error: "A valid complaint and status are required" }, { status: 400 });
   }
-  const result = await prisma.complaint.updateMany({ where: { id: Number(body.id) }, data: { status: body.status } });
+  const result = await prisma.complaint.updateMany({ where: { id: body.id }, data: { status: body.status } });
   if (!result.count) return NextResponse.json({ error: "Complaint not found" }, { status: 404 });
   return NextResponse.json({ updated: true });
 }

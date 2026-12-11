@@ -1,5 +1,5 @@
 import { connection, NextResponse } from "next/server";
-import { prisma, toApi } from "@/lib/db";
+import { isObjectId, prisma, toApi } from "@/lib/db";
 
 export async function GET() {
   await connection();
@@ -35,8 +35,8 @@ export async function POST(request: Request) {
 
 export async function PATCH(request: Request) {
   const body = await request.json();
-  const id = Number(body.id);
-  if (!Number.isInteger(id) || id < 1) {
+  const id = body.id;
+  if (!isObjectId(id)) {
     return NextResponse.json({ error: "A valid visitor ID is required" }, { status: 400 });
   }
   const result = await prisma.visitor.updateMany({
