@@ -1,9 +1,12 @@
 import { connection, NextResponse } from "next/server";
-import { isObjectId, prisma, toApi } from "@/lib/db";
-import type { Prisma } from "@prisma/client";
+import { connectDb, isObjectId, toApi, withTransaction } from "@/lib/db";
+import { AllocationHistory, Property, Resident, Room } from "@/lib/models";
+import type { ClientSession } from "mongoose";
 
-async function findRoom(transaction: Prisma.TransactionClient, room: string, property: string) {
-  return transaction.room.findFirst({ where: { name: room, property: { name: property } } });
+async function findRoom(session: ClientSession, room: string, property: string) {
+  const propertyRecord = await Property.findOne({ name: property }).select("_id").session(session);
+  if (!propertyRecord) return null;
+  return Room.findOne({ name: room, property_id: propertyRecord._id }).session(session);
 }
 
 function roomStatusAfterOccupancyChange(room: { occupied: number; reserved: number; capacity: number; status: string }, occupied: number) {
@@ -16,9 +19,10 @@ function roomStatusAfterOccupancyChange(room: { occupied: number; reserved: numb
 
 export async function GET(request: Request) {
   await connection();
+  await connectDb();
   const { searchParams } = new URL(request.url);
   const search = (searchParams.get("search") || "").toLowerCase();
-  const rows = await prisma.resident.findMany({ orderBy: { id: "desc" } });
+  const rows = await Resident.find().sort({ _id: -1 }).lean();
   const filtered = search
     ? rows.filter(row => Object.values(row).some(value => String(value).toLowerCase().includes(search)))
     : rows;
@@ -26,6 +30,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  await connectDb();
   const body = await request.json();
   const name = String(body.name || "").trim();
   const phone = String(body.phone || "").trim();
@@ -40,16 +45,16 @@ export async function POST(request: Request) {
   }
 
   try {
-    const created = await prisma.$transaction(async transaction => {
-      if (await transaction.resident.findUnique({ where: { phone }, select: { id: true } })) {
+    const created = await withTransaction(async session => {
+      if (await Resident.exists({ phone }).session(session)) {
       return { error: "A resident with that phone number already exists", status: 409 };
       }
-      const property = await transaction.property.findUnique({ where: { name: propertyName }, select: { id: true } });
+      const property = await Property.findOne({ name: propertyName }).select("_id").session(session);
       if (!property) {
       return { error: "Property not found", status: 404 };
       }
       const room = roomName && roomName !== "Unassigned"
-        ? await findRoom(transaction, roomName, propertyName)
+        ? await findRoom(session, roomName, propertyName)
         : null;
       if (roomName && roomName !== "Unassigned" && !room) {
       return { error: "Selected room does not exist in this property", status: 404 };
@@ -60,35 +65,31 @@ export async function POST(request: Request) {
       }
 
       const initials = name.split(/\s+/).map((part: string) => part[0]).join("").slice(0, 2).toUpperCase();
-      const resident = await transaction.resident.create({
-        data: {
-          name,
-          phone,
-          email: body.email || "",
-          room: roomName,
-          property: propertyName,
-          status: "Pending",
-          balance,
-          checkIn: new Date(`${body.check_in || new Date().toISOString().slice(0, 10)}T00:00:00.000Z`),
-          avatar: initials,
-        },
-        select: { id: true },
+      const resident = new Resident({
+        name,
+        phone,
+        email: body.email || "",
+        room: roomName,
+        property: propertyName,
+        status: "Pending",
+        balance,
+        check_in: new Date(`${body.check_in || new Date().toISOString().slice(0, 10)}T00:00:00.000Z`),
+        avatar: initials,
       });
+      await resident.save({ session });
       if (room) {
-        await transaction.room.update({
-          where: { id: room.id },
-          data: {
-            reserved: { increment: 1 },
-            status: room.occupied === 0 ? "Reserved" : "Partially occupied",
-          },
-        });
+        await Room.updateOne(
+          { _id: room._id },
+          { $inc: { reserved: 1 }, $set: { status: room.occupied === 0 ? "Reserved" : "Partially occupied" } },
+          { session },
+        );
       }
-      return { id: resident.id };
+      return { id: resident._id.toString() };
     });
     if ("error" in created) return NextResponse.json({ error: created.error }, { status: created.status });
     return NextResponse.json(created, { status: 201 });
   } catch (error) {
-    if (error && typeof error === "object" && "code" in error && error.code === "P2002") {
+    if (error && typeof error === "object" && "code" in error && error.code === 11000) {
       return NextResponse.json({ error: "A resident with that phone number already exists" }, { status: 409 });
     }
     throw error;
@@ -96,12 +97,13 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
+  await connectDb();
   const body = await request.json();
   const id = body.id;
   if (!isObjectId(id)) return NextResponse.json({ error: "Valid resident is required" }, { status: 400 });
 
-  const result = await prisma.$transaction(async transaction => {
-    const resident = await transaction.resident.findUnique({ where: { id } });
+  const result = await withTransaction(async session => {
+    const resident = await Resident.findById(id).session(session);
     if (!resident) return { error: "Resident not found", status: 404 };
 
     if (body.action === "transfer") {
@@ -112,48 +114,45 @@ export async function PATCH(request: Request) {
       if (!isObjectId(destinationId)) {
         return { error: "Choose a destination room", status: 400 };
       }
-      const destination = await transaction.room.findUnique({
-        where: { id: destinationId },
-        include: { property: { select: { name: true } } },
-      });
+      const destination = await Room.findById(destinationId).session(session);
       if (!destination) return { error: "Destination room not found", status: 404 };
+      const destinationProperty = await Property.findById(destination.property_id).select("name").session(session);
+      if (!destinationProperty) return { error: "Destination property not found", status: 404 };
       const currentRoom = resident.room && resident.property
-        ? await findRoom(transaction, resident.room, resident.property)
+        ? await findRoom(session, resident.room, resident.property)
         : null;
-      if (currentRoom?.id === destination.id) return { error: "Choose a different room", status: 400 };
+      if (currentRoom?._id.toString() === destination._id.toString()) return { error: "Choose a different room", status: 400 };
       if (destination.status === "Maintenance") return { error: "Destination room is blocked for maintenance", status: 409 };
       if (destination.occupied + destination.reserved >= destination.capacity) {
         return { error: "Destination room has no available beds", status: 409 };
       }
+      const fromProperty = resident.property;
+      const fromRoom = resident.room;
       if (currentRoom) {
         const occupied = Math.max(0, currentRoom.occupied - 1);
-        await transaction.room.update({
-          where: { id: currentRoom.id },
-          data: { occupied, status: roomStatusAfterOccupancyChange(currentRoom, occupied) },
-        });
+        await Room.updateOne(
+          { _id: currentRoom._id },
+          { $set: { occupied, status: roomStatusAfterOccupancyChange(currentRoom, occupied) } },
+          { session },
+        );
       }
-      await transaction.room.update({
-        where: { id: destination.id },
-        data: {
-          occupied: { increment: 1 },
-          status: destination.occupied + 1 >= destination.capacity ? "Occupied" : "Partially occupied",
-        },
-      });
-      await transaction.resident.update({
-        where: { id },
-        data: { property: destination.property.name, room: destination.name },
-      });
-      await transaction.allocationHistory.create({
-        data: {
-          residentId: id,
+      await Room.updateOne(
+        { _id: destination._id },
+        { $inc: { occupied: 1 }, $set: { status: destination.occupied + 1 >= destination.capacity ? "Occupied" : "Partially occupied" } },
+        { session },
+      );
+      resident.property = destinationProperty.name;
+      resident.room = destination.name;
+      await resident.save({ session });
+      await new AllocationHistory({
+          resident_id: resident._id,
           action: "Transfer",
-          fromProperty: resident.property,
-          fromRoom: resident.room,
-          toProperty: destination.property.name,
-          toRoom: destination.name,
-          createdAt: new Date(),
-        },
-      });
+          from_property: fromProperty,
+          from_room: fromRoom,
+          to_property: destinationProperty.name,
+          to_room: destination.name,
+          created_at: new Date(),
+        }).save({ session });
       return { updated: true };
     }
 
@@ -165,7 +164,7 @@ export async function PATCH(request: Request) {
     if (!validTransition) return { error: "This resident lifecycle transition is not allowed", status: 400 };
 
     const matchingRoom = resident.room && resident.property
-      ? await findRoom(transaction, resident.room, resident.property)
+      ? await findRoom(session, resident.room, resident.property)
       : null;
     if (nextStatus === "Active" && resident.status === "Pending") {
       if (!matchingRoom) return { error: "Assign a room before checking this resident in", status: 409 };
@@ -173,41 +172,33 @@ export async function PATCH(request: Request) {
       if (matchingRoom.occupied >= matchingRoom.capacity) return { error: "That room has no available beds", status: 409 };
     }
     if (nextStatus === "Active" && resident.status === "Pending" && matchingRoom) {
-      await transaction.room.update({
-        where: { id: matchingRoom.id },
-        data: {
-          reserved: Math.max(0, matchingRoom.reserved - 1),
-          occupied: { increment: 1 },
-          status: matchingRoom.occupied + 1 >= matchingRoom.capacity ? "Occupied" : "Partially occupied",
-        },
-      });
-      await transaction.allocationHistory.create({
-        data: {
-          residentId: id,
+      matchingRoom.reserved = Math.max(0, matchingRoom.reserved - 1);
+      matchingRoom.occupied += 1;
+      matchingRoom.status = matchingRoom.occupied >= matchingRoom.capacity ? "Occupied" : "Partially occupied";
+      await matchingRoom.save({ session });
+      await new AllocationHistory({
+          resident_id: resident._id,
           action: "Check-in",
-          toProperty: resident.property,
-          toRoom: resident.room,
-          createdAt: new Date(),
-        },
-      });
+          to_property: resident.property,
+          to_room: resident.room,
+          created_at: new Date(),
+        }).save({ session });
     }
     if (nextStatus === "Checked out" && ["Active", "Notice given"].includes(resident.status) && matchingRoom) {
       const occupied = Math.max(0, matchingRoom.occupied - 1);
-      await transaction.room.update({
-        where: { id: matchingRoom.id },
-        data: { occupied, status: roomStatusAfterOccupancyChange(matchingRoom, occupied) },
-      });
-      await transaction.allocationHistory.create({
-        data: {
-          residentId: id,
+      matchingRoom.occupied = occupied;
+      matchingRoom.status = roomStatusAfterOccupancyChange(matchingRoom, occupied);
+      await matchingRoom.save({ session });
+      await new AllocationHistory({
+          resident_id: resident._id,
           action: "Check-out",
-          fromProperty: resident.property,
-          fromRoom: resident.room,
-          createdAt: new Date(),
-        },
-      });
+          from_property: resident.property,
+          from_room: resident.room,
+          created_at: new Date(),
+        }).save({ session });
     }
-    await transaction.resident.update({ where: { id }, data: { status: nextStatus } });
+    resident.status = nextStatus;
+    await resident.save({ session });
     return { updated: true };
   });
 

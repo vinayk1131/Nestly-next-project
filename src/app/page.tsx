@@ -592,7 +592,7 @@ function ResidentImport({onCancel,onImported}:{onCancel:()=>void;onImported:(cou
           return;
         }
         if(result.status==="failed"){
-          setError(result.failureMessage||"Background import failed. Check your email for details.");
+          setError(result.failure_message||"Background import failed. Check your email for details.");
           setBusy(false);
           setJobId("");
           return;

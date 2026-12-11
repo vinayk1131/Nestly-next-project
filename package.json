@@ -7,19 +7,19 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "db:push": "node --env-file=.env.local node_modules/prisma/build/index.js db push",
-    "db:seed": "node --env-file=.env.local scripts/seed.mjs",
-    "worker": "node --env-file=.env.local scripts/import-worker.mjs"
+    "db:seed": "node --env-file=.env.local --import=tsx scripts/seed.ts",
+    "worker": "node --env-file=.env.local --import=tsx scripts/import-worker.ts"
   },
   "dependencies": {
-    "@prisma/client": "6.19.0",
     "amqplib": "^2.4.4",
     "lucide-react": "^1.90.0",
+    "mongoose": "^9.13.4",
     "next": "16.5.1",
     "nodemailer": "^10.6.6",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "recharts": "^3.11.3",
+    "tsx": "^4.23.15",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -31,7 +31,6 @@
     "@types/react-dom": "^19",
     "eslint": "^10",
     "eslint-config-next": "16.5.1",
-    "prisma": "6.19.0",
     "tailwindcss": "4.3.3",
     "typescript": "^5"
   }

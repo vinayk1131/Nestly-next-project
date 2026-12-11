@@ -1,5 +1,6 @@
 import { connection, NextResponse } from "next/server";
-import { isObjectId, prisma, toApi } from "@/lib/db";
+import { connectDb, isObjectId, toApi } from "@/lib/db";
+import { Attendance, Resident } from "@/lib/models";
 
 const today = () => new Date().toISOString().slice(0, 10);
 const isValidDate = (value: unknown) => typeof value === "string" &&
@@ -7,33 +8,30 @@ const isValidDate = (value: unknown) => typeof value === "string" &&
 
 export async function GET() {
   await connection();
-  const attendance = await prisma.attendance.findMany({ orderBy: { id: "desc" } });
+  await connectDb();
+  const attendance = await Attendance.find().sort({ _id: -1 }).lean();
   return NextResponse.json(toApi(attendance));
 }
 
 export async function POST(request: Request) {
+  await connectDb();
   const body = await request.json();
   if (!isObjectId(body.resident_id)) {
     return NextResponse.json({ error: "Choose an active resident and valid attendance status and date" }, { status: 400 });
   }
-  const resident = await prisma.resident.findFirst({
-    where: { id: body.resident_id, status: "Active" },
-    select: { id: true, name: true },
-  });
+  const resident = await Resident.findOne({ _id: body.resident_id, status: "Active" }).select("name").lean();
   const date = body.date || today();
   if (!resident || !["Present", "Absent", "On leave"].includes(body.status) || !isValidDate(date)) {
     return NextResponse.json({ error: "Choose an active resident and valid attendance status and date" }, { status: 400 });
   }
-  await prisma.attendance.upsert({
-    where: { residentId_date: { residentId: resident.id, date: new Date(`${date}T00:00:00.000Z`) } },
-    create: {
-      residentId: resident.id,
-      residentName: resident.name,
-      date: new Date(`${date}T00:00:00.000Z`),
-      status: body.status,
-      note: String(body.note || ""),
+  const attendanceDate = new Date(`${date}T00:00:00.000Z`);
+  await Attendance.findOneAndUpdate(
+    { resident_id: resident._id, date: attendanceDate },
+    {
+      $set: { status: body.status, note: String(body.note || "") },
+      $setOnInsert: { resident_id: resident._id, resident_name: resident.name, date: attendanceDate },
     },
-    update: { status: body.status, note: String(body.note || "") },
-  });
+    { upsert: true, returnDocument: "after", runValidators: true },
+  );
   return NextResponse.json({ saved: true }, { status: 201 });
 }

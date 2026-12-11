@@ -1,13 +1,16 @@
 import { connection, NextResponse } from "next/server";
-import { isObjectId, prisma, toApi } from "@/lib/db";
+import { connectDb, isObjectId, toApi, withTransaction } from "@/lib/db";
+import { Property, Room } from "@/lib/models";
 
 export async function GET() {
   await connection();
-  const rooms = await prisma.room.findMany({ orderBy: { id: "desc" } });
+  await connectDb();
+  const rooms = await Room.find().sort({ _id: -1 }).lean();
   return NextResponse.json(toApi(rooms));
 }
 
 export async function POST(request: Request) {
+  await connectDb();
   const body = await request.json();
   const propertyId = body.property_id;
   const capacity = Number(body.capacity);
@@ -15,21 +18,23 @@ export async function POST(request: Request) {
   if (!isObjectId(propertyId) || !body.name?.trim() || !Number.isInteger(capacity) || capacity < 1 || capacity > 100 || !Number.isSafeInteger(rent) || rent < 0) {
     return NextResponse.json({ error: "Property, room name, positive capacity, and valid rent are required" }, { status: 400 });
   }
-  if (!await prisma.property.findUnique({ where: { id: propertyId }, select: { id: true } })) {
+  if (!await Property.exists({ _id: propertyId })) {
     return NextResponse.json({ error: "Property not found" }, { status: 404 });
   }
   try {
-    const created = await prisma.$transaction(async transaction => {
-      const room = await transaction.room.create({
-        data: { propertyId, name: body.name.trim(), capacity, rent },
-        select: { id: true },
-      });
-      await transaction.property.update({ where: { id: propertyId }, data: { totalBeds: { increment: capacity } } });
+    const created = await withTransaction(async session => {
+      const room = new Room({ property_id: propertyId, name: body.name.trim(), capacity, rent });
+      await room.save({ session });
+      await Property.updateOne(
+        { _id: propertyId },
+        { $inc: { total_beds: capacity } },
+        { session },
+      );
       return room;
     });
-    return NextResponse.json(created, { status: 201 });
+    return NextResponse.json(toApi(created), { status: 201 });
   } catch (error) {
-    if (error && typeof error === "object" && "code" in error && error.code === "P2002") {
+    if (error && typeof error === "object" && "code" in error && error.code === 11000) {
       return NextResponse.json({ error: "That room already exists in this property" }, { status: 409 });
     }
     throw error;
@@ -37,12 +42,13 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
+  await connectDb();
   const body = await request.json();
   const id = body.id;
   if (!isObjectId(id) || !["Available","Maintenance"].includes(body.status)) {
     return NextResponse.json({ error: "Valid room and room status are required" }, { status: 400 });
   }
-  const room = await prisma.room.findUnique({ where: { id }, select: { id: true, occupied: true, reserved: true, capacity: true } });
+  const room = await Room.findById(id).select("occupied reserved capacity").lean();
   if (!room) return NextResponse.json({ error: "Room not found" }, { status: 404 });
   if (body.status === "Maintenance" && (room.occupied > 0 || room.reserved > 0)) {
     return NextResponse.json({ error: "A room with current or reserved residents cannot be blocked for maintenance" }, { status: 409 });
@@ -56,6 +62,6 @@ export async function PATCH(request: Request) {
         : room.occupied >= room.capacity
           ? "Occupied"
           : "Partially occupied";
-  await prisma.room.update({ where: { id }, data: { status } });
+  await Room.updateOne({ _id: id }, { $set: { status } });
   return NextResponse.json({ updated: true });
 }

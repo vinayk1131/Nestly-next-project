@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
-import { isObjectId, prisma } from "@/lib/db";
+import { connectDb, isObjectId, withTransaction } from "@/lib/db";
+import { Resident, ResidentImportJob, Room, Property } from "@/lib/models";
 import { enqueueResidentImport } from "@/lib/import-queue";
 import { MAX_IMPORT_FILE_BYTES, MAX_IMPORT_RECORDS, shouldQueueImport } from "@/lib/import-policy";
-import type { Prisma } from "@prisma/client";
+import type { ClientSession } from "mongoose";
 
 type ImportRow = {
   name?: string;
@@ -13,11 +14,23 @@ type ImportRow = {
   balance?: string | number;
 };
 
-async function validate(transaction: Prisma.TransactionClient, rows: ImportRow[]) {
+async function validate(session: ClientSession, rows: ImportRow[]) {
   const seen = new Set<string>();
   const valid: {row:ImportRow;property:string;room:string;roomId?:string;balance:number}[] = [];
   const roomReservations = new Map<string,number>();
   const errors: {row:number;message:string}[] = [];
+  const propertyNames = [...new Set(rows.map(row => String(row.property || "").trim()).filter(Boolean))];
+  const phones = [...new Set(rows.map(row => String(row.phone || "").trim()).filter(Boolean))];
+  const properties = await Property.find({ name: { $in: propertyNames } }).session(session).lean();
+  const existingResidents = await Resident.find({ phone: { $in: phones } }).select("phone").session(session).lean();
+  const propertiesByName = new Map(properties.map(property => [property.name, property]));
+  const rooms = await Room.find({ property_id: { $in: properties.map(property => property._id) } }).session(session).lean();
+  const propertyNamesById = new Map(properties.map(property => [property._id.toString(), property.name]));
+  const roomsByPropertyAndName = new Map(rooms.map(room => [
+    `${propertyNamesById.get(room.property_id.toString())}\u0000${room.name}`,
+    room,
+  ]));
+  const existingPhones = new Set(existingResidents.map(resident => resident.phone));
   for (const [index,row] of rows.entries()) {
     const line=index+2;
     const name=String(row.name||"").trim();
@@ -29,7 +42,7 @@ async function validate(transaction: Prisma.TransactionClient, rows: ImportRow[]
       errors.push({row:line,message:"Name and valid phone number are required"});
       continue;
     }
-    const phoneExists=seen.has(phone) || Boolean(await transaction.resident.findUnique({where:{phone},select:{id:true}}));
+    const phoneExists=seen.has(phone) || existingPhones.has(phone);
     if (phoneExists) {
       errors.push({row:line,message:"Phone number already exists in the import or resident list"});
       continue;
@@ -38,27 +51,25 @@ async function validate(transaction: Prisma.TransactionClient, rows: ImportRow[]
       errors.push({row:line,message:"Balance must be a non-negative whole number"});
       continue;
     }
-    if (!property || !await transaction.property.findUnique({where:{name:property},select:{id:true}})) {
+    if (!propertiesByName.has(property)) {
       errors.push({row:line,message:"Property does not match an existing property"});
       continue;
     }
     let roomId:string|undefined;
     if (room) {
-      const record=await transaction.room.findFirst({
-        where:{name:room,property:{name:property}},
-        select:{id:true,capacity:true,occupied:true,reserved:true,status:true},
-      });
+      const record=roomsByPropertyAndName.get(`${property}\u0000${room}`);
       if (!record) {
         errors.push({row:line,message:"Room does not belong to the selected property"});
         continue;
       }
-      const batchReserved=roomReservations.get(record.id)||0;
+      const id=record._id.toString();
+      const batchReserved=roomReservations.get(id)||0;
       if(record.status==="Maintenance"||record.occupied+record.reserved+batchReserved>=record.capacity) {
         errors.push({row:line,message:"Room has no available beds or is blocked"});
         continue;
       }
-      roomId=record.id;
-      roomReservations.set(record.id,batchReserved+1);
+      roomId=id;
+      roomReservations.set(id,batchReserved+1);
     }
     seen.add(phone);
     valid.push({row:{...row,name,phone},property,room,roomId,balance});
@@ -67,13 +78,13 @@ async function validate(transaction: Prisma.TransactionClient, rows: ImportRow[]
 }
 
 export async function GET(request: Request) {
+  await connectDb();
   const jobId = new URL(request.url).searchParams.get("jobId");
   if (!isObjectId(jobId)) return NextResponse.json({ error: "A valid import job ID is required" }, { status: 400 });
 
-  const job = await prisma.residentImportJob.findUnique({
-    where: { id: jobId },
-    select: { status: true, total: true, imported: true, skipped: true, errors: true, failureMessage: true },
-  });
+  const job = await ResidentImportJob.findById(jobId)
+    .select("status total imported skipped errors failure_message")
+    .lean();
   if (!job) return NextResponse.json({ error: "Import job not found" }, { status: 404 });
 
   return NextResponse.json({
@@ -83,6 +94,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  await connectDb();
   if (request.headers.get("content-type")?.includes("multipart/form-data")) {
     const form = await request.formData();
     const file = form.get("file");
@@ -105,41 +117,34 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Background imports require RabbitMQ and SMTP settings on the server" }, { status: 503 });
     }
 
-    const job = await prisma.residentImportJob.create({
-      data: {
+    const job = await ResidentImportJob.create({
         status: "queued",
         csv: await file.text(),
         fileName: file.name.slice(0, 255),
-        fileSizeBytes: file.size,
-        notificationEmail,
+        file_size_bytes: file.size,
+        notification_email: notificationEmail,
         total: recordCount,
-      },
-      select: { id: true },
     });
     try {
-      await enqueueResidentImport(job.id);
+      await enqueueResidentImport(job._id.toString());
     } catch {
-      await prisma.residentImportJob.update({
-        where: { id: job.id },
-        data: { status: "failed", csv: "", failureMessage: "Could not publish the import to RabbitMQ" },
-      });
+      await ResidentImportJob.updateOne({ _id: job._id }, { $set: { status: "failed", csv: "", failure_message: "Could not publish the import to RabbitMQ" } });
       return NextResponse.json({ error: "Could not queue this import. Check RabbitMQ and try again" }, { status: 503 });
     }
-    return NextResponse.json({ jobId: job.id, status: "queued" }, { status: 202 });
+    return NextResponse.json({ jobId: job._id.toString(), status: "queued" }, { status: 202 });
   }
 
   const body = await request.json() as {rows?:ImportRow[];commit?:boolean};
   if (!Array.isArray(body.rows)||body.rows.length===0||body.rows.length>1000) {
     return NextResponse.json({error:"Upload between 1 and 1,000 resident rows"},{status:400});
   }
-  const result=await prisma.$transaction(async transaction=>{
-    const checked=await validate(transaction,body.rows!);
+  const result=await withTransaction(async session=>{
+    const checked=await validate(session,body.rows!);
     if (!body.commit) return {valid:checked.valid.length,errors:checked.errors};
     let imported=0;
     for (const entry of checked.valid) {
       const name=String(entry.row.name).trim();
-      await transaction.resident.create({
-        data:{
+      const resident = new Resident({
           name,
           phone:String(entry.row.phone).trim(),
           email:String(entry.row.email||""),
@@ -149,14 +154,16 @@ export async function POST(request: Request) {
           balance:entry.balance,
           checkIn:new Date(`${new Date().toISOString().slice(0,10)}T00:00:00.000Z`),
           avatar:name.split(/\s+/).map(part=>part[0]).join("").slice(0,2).toUpperCase(),
-        },
       });
+      await resident.save({ session });
       if (entry.roomId) {
-        const room=await transaction.room.findUniqueOrThrow({where:{id:entry.roomId},select:{occupied:true}});
-        await transaction.room.update({
-          where:{id:entry.roomId},
-          data:{reserved:{increment:1},status:room.occupied===0?"Reserved":"Partially occupied"},
-        });
+        const room=await Room.findById(entry.roomId).select("occupied").session(session).lean();
+        if (!room) throw new Error("Room disappeared during resident import");
+        await Room.updateOne(
+          { _id: entry.roomId },
+          { $inc: { reserved: 1 }, $set: { status: room.occupied===0?"Reserved":"Partially occupied" } },
+          { session },
+        );
       }
       imported++;
     }

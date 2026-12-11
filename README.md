@@ -36,7 +36,7 @@ API handlers are grouped by resource under `src/app/api`. `GET /api/overview` is
 | Settings | `/api/settings` | `GET`, `PUT` |
 | Resident import | `/api/import` | `POST` |
 
-Routes use Prisma Client with its MongoDB connector. MongoDB ObjectIds are used for record IDs, and the models are defined in `prisma/schema.prisma`; run `npm run db:push` to synchronize the schema and indexes with the configured database.
+Routes use Mongoose models with MongoDB ObjectIds. Collection schemas and indexes are defined in `src/lib/models.ts` and are managed by Mongoose when the app connects.
 
 ## Development phases
 
@@ -46,21 +46,19 @@ Routes use Prisma Client with its MongoDB connector. MongoDB ObjectIds are used 
 
 ## Run locally with MongoDB
 
-1. Create a MongoDB Atlas cluster or a local MongoDB replica set. Prisma transactions require a replica set; Atlas configures one automatically.
+1. Create a MongoDB Atlas cluster or a local MongoDB replica set. Mongoose transactions require a replica set; Atlas configures one automatically.
 2. Copy `.env.example` to `.env.local` and set `MONGODB_URI` to your MongoDB connection string. Keep credentials out of Git.
-3. Install dependencies, generate Prisma Client, apply the schema, and optionally load sample data:
+3. Install dependencies and optionally load sample data:
 
    ```bash
    npm install
-   npx prisma generate
-   npm run db:push
    npm run db:seed
    npm run dev -- -p 3010
    ```
 
 4. Open `http://localhost:3010`.
 
-The Prisma schema push is repeatable. The seed script is also repeatable: it inserts sample properties, rooms, residents, payments, complaints, expenses, attendance, a leave request, a visitor, an announcement, and settings without duplicating them or overwriting existing room/resident records. Use a disposable database for assessment demo data.
+Mongoose creates the collections and indexes from the models when connecting. The seed script is repeatable: it inserts sample properties, rooms, residents, payments, complaints, expenses, attendance, a leave request, a visitor, an announcement, and settings without duplicating them or overwriting existing room/resident records. Use a disposable database for assessment demo data.
 
 Existing PostgreSQL or SQLite records are not automatically copied to MongoDB. The seed script adds fictional demo records to the configured MongoDB database.
 
@@ -90,7 +88,7 @@ npm run build
 npm start
 ```
 
-Set `MONGODB_URI` in the hosting environment. Run `npx prisma generate` and `npm run db:push` before starting the application. Configure RabbitMQ and SMTP as above to enable large background imports; without those settings, small imports still work and large imports return a clear configuration error.
+Set `MONGODB_URI` in the hosting environment. Mongoose creates collections and indexes as the models connect. `npm run db:seed` is optional and inserts fictional demo data. Configure RabbitMQ and SMTP as above to enable large background imports; without those settings, small imports still work and large imports return a clear configuration error.
 
 ## Verify
 

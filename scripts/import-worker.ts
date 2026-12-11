@@ -1,12 +1,12 @@
 import amqp from "amqplib";
 import nodemailer from "nodemailer";
-import prismaPackage from "@prisma/client";
+import mongoose from "mongoose";
+import { connectDb } from "../src/lib/db";
+import { Property, Resident, ResidentImportJob, Room } from "../src/lib/models";
 
 const queueName = process.env.IMPORT_QUEUE_NAME || "resident-imports";
 const maxRecords = 20_000;
 const batchSize = 250;
-const { PrismaClient } = prismaPackage;
-const prisma = new PrismaClient();
 
 for (const key of ["MONGODB_URI", "AMQP_URL", "SMTP_HOST", "SMTP_PORT"]) {
   if (!process.env[key]) throw new Error(`${key} is required to run the resident import worker.`);
@@ -15,9 +15,9 @@ if (!process.env.SMTP_FROM && !process.env.SMTP_USER) {
   throw new Error("Set SMTP_FROM or SMTP_USER so import notifications have a sender address.");
 }
 
-function parseCsv(text) {
-  const rows = [];
-  let row = [];
+function parseCsv(text: string) {
+  const rows: string[][] = [];
+  let row: string[] = [];
   let cell = "";
   let quoted = false;
   for (let index = 0; index < text.length; index++) {
@@ -47,13 +47,9 @@ function parseCsv(text) {
 
 function getTransporter() {
   const port = Number(process.env.SMTP_PORT);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error("SMTP_PORT must be a valid port number.");
-  }
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("SMTP_PORT must be a valid port number.");
   const password = process.env.SMTP_PASSWORD || process.env.SMTP_PASS;
-  const auth = process.env.SMTP_USER && password
-    ? { user: process.env.SMTP_USER, pass: password }
-    : undefined;
+  const auth = process.env.SMTP_USER && password ? { user: process.env.SMTP_USER, pass: password } : undefined;
   return nodemailer.createTransport({
     host: process.env.SMTP_HOST,
     port,
@@ -62,29 +58,26 @@ function getTransporter() {
   });
 }
 
-async function sendNotice(job, subject, text) {
+async function sendNotice(job: { notification_email: string; fileName: string }, subject: string, text: string) {
   const from = process.env.SMTP_FROM ||
     `"${(process.env.SMTP_FROM_NAME || "Nestly").replaceAll('"', "")}" <${process.env.SMTP_USER}>`;
-  await getTransporter().sendMail({
-    from,
-    to: job.notificationEmail,
-    subject,
-    text,
-  });
+  await getTransporter().sendMail({ from, to: job.notification_email, subject, text });
 }
 
-function dateOnly(value) {
+function dateOnly(value: string) {
   return new Date(`${value}T00:00:00.000Z`);
 }
 
-async function processJob(jobId) {
-  const job = await prisma.residentImportJob.findUnique({ where: { id: jobId } });
+async function processJob(jobId: string) {
+  await connectDb();
+  const job = await ResidentImportJob.findById(jobId);
   if (!job || job.status === "completed") return;
 
-  await prisma.residentImportJob.update({ where: { id: jobId }, data: { status: "processing" } });
+  job.status = "processing";
+  await job.save();
   let total = 0;
   let imported = 0;
-  const errors = [];
+  const errors: { row: number; message: string }[] = [];
   let omittedErrors = 0;
 
   try {
@@ -98,27 +91,27 @@ async function processJob(jobId) {
     total = rows.length;
     if (total === 0) throw new Error("The CSV contains no resident records.");
     if (total > maxRecords) throw new Error(`Imports are limited to ${maxRecords.toLocaleString()} records.`);
-    await prisma.residentImportJob.update({ where: { id: jobId }, data: { total } });
+    job.total = total;
+    await job.save();
 
     const phones = [...new Set(rows.map(row => String(row.phone || "").trim()).filter(Boolean))];
+    const propertyNames = [...new Set(rows.map(row => String(row.property || "").trim()).filter(Boolean))];
     const [existingResidents, properties] = await Promise.all([
-      prisma.resident.findMany({ where: { phone: { in: phones } }, select: { phone: true } }),
-      prisma.property.findMany({
-        where: { name: { in: [...new Set(rows.map(row => String(row.property || "").trim()).filter(Boolean))] } },
-        select: { id: true, name: true },
-      }),
+      Resident.find({ phone: { $in: phones } }).select("phone").lean(),
+      Property.find({ name: { $in: propertyNames } }).select("name").lean(),
     ]);
     const existingPhones = new Set(existingResidents.map(resident => resident.phone));
     const propertiesByName = new Map(properties.map(property => [property.name, property]));
-    const rooms = await prisma.room.findMany({
-      where: { propertyId: { in: properties.map(property => property.id) } },
-      include: { property: { select: { name: true } } },
-    });
-    const roomsByPropertyAndName = new Map(rooms.map(room => [`${room.property.name}\u0000${room.name}`, room]));
-    const reservations = new Map();
+    const propertyNamesById = new Map(properties.map(property => [property._id.toString(), property.name]));
+    const rooms = await Room.find({ property_id: { $in: properties.map(property => property._id) } }).lean();
+    const roomsByPropertyAndName = new Map(rooms.map(room => [
+      `${propertyNamesById.get(room.property_id.toString())}\u0000${room.name}`,
+      room,
+    ]));
+    const reservations = new Map<string, number>();
     const seenPhones = new Set(existingPhones);
-    const valid = [];
-    const addError = (row, message) => {
+    const valid: { name: string; phone: string; email: string; property: string; room: string; roomId?: string; balance: number }[] = [];
+    const addError = (row: number, message: string) => {
       if (errors.length < 100) errors.push({ row, message });
       else omittedErrors++;
     };
@@ -142,8 +135,7 @@ async function processJob(jobId) {
         addError(line, "Balance must be a non-negative whole number");
         continue;
       }
-      const property = propertiesByName.get(propertyName);
-      if (!property) {
+      if (!propertiesByName.has(propertyName)) {
         addError(line, "Property does not match an existing property");
         continue;
       }
@@ -152,26 +144,28 @@ async function processJob(jobId) {
         addError(line, "Room does not belong to the selected property");
         continue;
       }
-      const roomReserved = room ? reservations.get(room.id) || 0 : 0;
+      const roomId = room?._id.toString();
+      const roomReserved = roomId ? reservations.get(roomId) || 0 : 0;
       if (room && (room.status === "Maintenance" || room.occupied + room.reserved + roomReserved >= room.capacity)) {
         addError(line, "Room has no available beds or is blocked");
         continue;
       }
       seenPhones.add(phone);
-      if (room) reservations.set(room.id, roomReserved + 1);
-      valid.push({ name, phone, email: String(row.email || ""), property: propertyName, room: roomName, roomId: room?.id, balance });
+      if (roomId) reservations.set(roomId, roomReserved + 1);
+      valid.push({ name, phone, email: String(row.email || ""), property: propertyName, room: roomName, roomId, balance });
     }
 
     const checkIn = dateOnly(new Date().toISOString().slice(0, 10));
     for (let offset = 0; offset < valid.length; offset += batchSize) {
       const batch = valid.slice(offset, offset + batchSize);
-      const batchReservations = new Map();
+      const batchReservations = new Map<string, number>();
       for (const entry of batch) {
         if (entry.roomId) batchReservations.set(entry.roomId, (batchReservations.get(entry.roomId) || 0) + 1);
       }
-      await prisma.$transaction(async transaction => {
-        await transaction.resident.createMany({
-          data: batch.map(entry => ({
+      const session = await mongoose.startSession();
+      try {
+        await session.withTransaction(async () => {
+          await Resident.insertMany(batch.map(entry => ({
             name: entry.name,
             phone: entry.phone,
             email: entry.email,
@@ -179,54 +173,56 @@ async function processJob(jobId) {
             property: entry.property,
             status: "Pending",
             balance: entry.balance,
-            checkIn,
+            check_in: checkIn,
             avatar: entry.name.split(/\s+/).map(part => part[0]).join("").slice(0, 2).toUpperCase(),
-          })),
+          })), { session });
+          for (const [roomId, count] of batchReservations) {
+            const room = rooms.find(candidate => candidate._id.toString() === roomId);
+            if (!room) throw new Error("Room disappeared during resident import");
+            await Room.updateOne(
+              { _id: roomId },
+              { $inc: { reserved: count }, $set: { status: room.occupied === 0 ? "Reserved" : "Partially occupied" } },
+              { session },
+            );
+          }
         });
-        for (const [roomId, count] of batchReservations) {
-          const room = rooms.find(candidate => candidate.id === roomId);
-          await transaction.room.update({
-            where: { id: roomId },
-            data: {
-              reserved: { increment: count },
-              status: room.occupied === 0 ? "Reserved" : "Partially occupied",
-            },
-          });
-        }
-      });
+      } finally {
+        await session.endSession();
+      }
       imported += batch.length;
-      await prisma.residentImportJob.update({ where: { id: jobId }, data: { imported } });
+      job.imported = imported;
+      await job.save();
     }
 
     const skipped = total - imported;
-    const errorsText = JSON.stringify({ items: errors, omitted: omittedErrors });
-    await prisma.residentImportJob.update({
-      where: { id: jobId },
-      data: { status: "completed", csv: "", total, imported, skipped, errors: errorsText, completedAt: new Date() },
-    });
+    job.status = "completed";
+    job.csv = "";
+    job.skipped = skipped;
+    job.errors = JSON.stringify({ items: errors, omitted: omittedErrors });
+    job.completed_at = new Date();
+    await job.save();
     const errorSummary = errors.length
       ? `\n\nExamples of skipped rows:\n${errors.map(issue => `Row ${issue.row}: ${issue.message}`).join("\n")}${omittedErrors ? `\n${omittedErrors} additional row errors omitted.` : ""}`
       : "";
-    await sendNotice(
-      job,
-      `Resident import completed: ${job.fileName}`,
-      `Your resident import has completed.\n\nFile: ${job.fileName}\nRecords: ${total}\nImported: ${imported}\nSkipped: ${skipped}${errorSummary}`,
-    );
+    try {
+      await sendNotice(
+        job,
+        `Resident import completed: ${job.fileName}`,
+        `Your resident import has completed.\n\nFile: ${job.fileName}\nRecords: ${total}\nImported: ${imported}\nSkipped: ${skipped}${errorSummary}`,
+      );
+    } catch (mailError) {
+      console.error("Resident import completed but email notification failed", mailError);
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unexpected import worker error";
-    const skipped = Math.max(0, total - imported);
-    await prisma.residentImportJob.update({
-      where: { id: jobId },
-      data: {
-        status: "failed",
-        csv: "",
-        total,
-        imported,
-        skipped,
-        failureMessage: message,
-        completedAt: new Date(),
-      },
-    });
+    job.status = "failed";
+    job.csv = "";
+    job.total = total;
+    job.imported = imported;
+    job.skipped = Math.max(0, total - imported);
+    job.failure_message = message;
+    job.completed_at = new Date();
+    await job.save();
     try {
       await sendNotice(
         job,
@@ -239,31 +235,36 @@ async function processJob(jobId) {
   }
 }
 
-const connection = await amqp.connect(process.env.AMQP_URL);
-const channel = await connection.createChannel();
-await channel.assertQueue(queueName, { durable: true });
-await channel.prefetch(1);
+async function startWorker() {
+  await connectDb();
+  const connection = await amqp.connect(process.env.AMQP_URL!);
+  const channel = await connection.createChannel();
+  await channel.assertQueue(queueName, { durable: true });
+  await channel.prefetch(1);
 
-console.log(`Resident import worker is waiting on ${queueName}.`);
-await channel.consume(queueName, async message => {
-  if (!message) return;
-  try {
-    const payload = JSON.parse(message.content.toString());
-    if (typeof payload.jobId !== "string") throw new Error("Queue message has no job ID.");
-    await processJob(payload.jobId);
-    channel.ack(message);
-  } catch (error) {
-    console.error("Resident import queue message failed", error);
-    channel.nack(message, false, false);
+  console.log(`Resident import worker is waiting on ${queueName}.`);
+  await channel.consume(queueName, async message => {
+    if (!message) return;
+    try {
+      const payload = JSON.parse(message.content.toString());
+      if (typeof payload.jobId !== "string") throw new Error("Queue message has no job ID.");
+      await processJob(payload.jobId);
+      channel.ack(message);
+    } catch (error) {
+      console.error("Resident import queue message failed", error);
+      channel.nack(message, false, false);
+    }
+  });
+
+  async function shutdown() {
+    await channel.close().catch(() => undefined);
+    await connection.close().catch(() => undefined);
+    await mongoose.disconnect();
+    process.exit(0);
   }
-});
 
-async function shutdown() {
-  await channel.close().catch(() => undefined);
-  await connection.close().catch(() => undefined);
-  await prisma.$disconnect();
-  process.exit(0);
+  process.once("SIGINT", () => void shutdown());
+  process.once("SIGTERM", () => void shutdown());
 }
 
-process.once("SIGINT", () => void shutdown());
-process.once("SIGTERM", () => void shutdown());
+void startWorker();

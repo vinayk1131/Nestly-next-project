@@ -1,13 +1,16 @@
 import { connection, NextResponse } from "next/server";
-import { isObjectId, prisma, toApi } from "@/lib/db";
+import { connectDb, isObjectId, toApi, withTransaction } from "@/lib/db";
+import { Invoice, Payment, Resident } from "@/lib/models";
 
 export async function GET() {
   await connection();
-  const payments = await prisma.payment.findMany({ orderBy: { id: "desc" } });
+  await connectDb();
+  const payments = await Payment.find().sort({ _id: -1 }).lean();
   return NextResponse.json(toApi(payments));
 }
 
 export async function POST(request: Request) {
+  await connectDb();
   const body = await request.json();
   const amount = Number(body.amount);
   const status = body.status || "Completed";
@@ -18,50 +21,45 @@ export async function POST(request: Request) {
   }
   const reference = body.reference || `${method === "UPI" ? "UPI" : "TXN"}-${Date.now().toString().slice(-6)}`;
   try {
-    const result = await prisma.$transaction(async transaction => {
+    const result = await withTransaction(async session => {
       const resident = body.resident_id
-        ? await transaction.resident.findUnique({ where: { id: body.resident_id } })
-        : await transaction.resident.findFirst({ where: { name: body.resident_name } });
+        ? await Resident.findById(body.resident_id).session(session)
+        : await Resident.findOne({ name: body.resident_name }).session(session);
       if (!resident) return { error: "Resident not found", status: 404 as const };
-      const payment = await transaction.payment.create({
-        data: {
-          residentId: resident.id,
-          residentName: resident.name,
+      const payment = new Payment({
+          resident_id: resident._id,
+          resident_name: resident.name,
           amount,
           method,
           status,
           date: new Date(),
           reference,
-        },
-        select: { id: true },
       });
+      await payment.save({ session });
 
       if (status === "Completed") {
         let remaining = amount;
-        const dueInvoices = await transaction.invoice.findMany({
-          where: { residentId: resident.id, status: { not: "Paid" } },
-          orderBy: [{ cycle: "asc" }, { id: "asc" }],
-        });
+        const dueInvoices = await Invoice.find({ resident_id: resident._id, status: { $ne: "Paid" } })
+          .sort({ cycle: 1, _id: 1 })
+          .session(session);
         for (const invoice of dueInvoices) {
           if (remaining <= 0) break;
-          const paidAmount = invoice.paidAmount + Math.min(remaining, invoice.amount - invoice.paidAmount);
-          await transaction.invoice.update({
-            where: { id: invoice.id },
-            data: { paidAmount, status: paidAmount >= invoice.amount ? "Paid" : "Partially paid" },
-          });
-          remaining -= paidAmount - invoice.paidAmount;
+          const previousPaidAmount = invoice.paid_amount;
+          const paidAmount = previousPaidAmount + Math.min(remaining, invoice.amount - previousPaidAmount);
+          invoice.paid_amount = paidAmount;
+          invoice.status = paidAmount >= invoice.amount ? "Paid" : "Partially paid";
+          await invoice.save({ session });
+          remaining -= paidAmount - previousPaidAmount;
         }
-        await transaction.resident.update({
-          where: { id: resident.id },
-          data: { balance: Math.max(0, resident.balance - amount) },
-        });
+        resident.balance = Math.max(0, resident.balance - amount);
+        await resident.save({ session });
       }
-      return { id: payment.id };
+      return { id: payment._id.toString() };
     });
     if ("error" in result) return NextResponse.json({ error: result.error }, { status: result.status });
     return NextResponse.json({ id: result.id, reference }, { status: 201 });
   } catch (error) {
-    if (error && typeof error === "object" && "code" in error && error.code === "P2002") {
+    if (error && typeof error === "object" && "code" in error && error.code === 11000) {
       return NextResponse.json({ error: "This payment reference already exists" }, { status: 409 });
     }
     throw error;
