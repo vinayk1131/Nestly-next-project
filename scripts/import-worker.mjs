@@ -1,14 +1,18 @@
 import amqp from "amqplib";
 import nodemailer from "nodemailer";
-import { PrismaClient } from "@prisma/client";
+import prismaPackage from "@prisma/client";
 
 const queueName = process.env.IMPORT_QUEUE_NAME || "resident-imports";
 const maxRecords = 20_000;
 const batchSize = 250;
+const { PrismaClient } = prismaPackage;
 const prisma = new PrismaClient();
 
-for (const key of ["MONGODB_URI", "AMQP_URL", "SMTP_HOST", "SMTP_PORT", "SMTP_FROM"]) {
+for (const key of ["MONGODB_URI", "AMQP_URL", "SMTP_HOST", "SMTP_PORT"]) {
   if (!process.env[key]) throw new Error(`${key} is required to run the resident import worker.`);
+}
+if (!process.env.SMTP_FROM && !process.env.SMTP_USER) {
+  throw new Error("Set SMTP_FROM or SMTP_USER so import notifications have a sender address.");
 }
 
 function parseCsv(text) {
@@ -46,8 +50,9 @@ function getTransporter() {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error("SMTP_PORT must be a valid port number.");
   }
-  const auth = process.env.SMTP_USER && process.env.SMTP_PASSWORD
-    ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD }
+  const password = process.env.SMTP_PASSWORD || process.env.SMTP_PASS;
+  const auth = process.env.SMTP_USER && password
+    ? { user: process.env.SMTP_USER, pass: password }
     : undefined;
   return nodemailer.createTransport({
     host: process.env.SMTP_HOST,
@@ -58,8 +63,10 @@ function getTransporter() {
 }
 
 async function sendNotice(job, subject, text) {
+  const from = process.env.SMTP_FROM ||
+    `"${(process.env.SMTP_FROM_NAME || "Nestly").replaceAll('"', "")}" <${process.env.SMTP_USER}>`;
   await getTransporter().sendMail({
-    from: process.env.SMTP_FROM,
+    from,
     to: job.notificationEmail,
     subject,
     text,

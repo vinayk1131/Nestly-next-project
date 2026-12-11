@@ -1,9 +1,10 @@
-import { PrismaClient } from "@prisma/client";
+import prismaPackage from "@prisma/client";
 
 if (!process.env.MONGODB_URI) {
   throw new Error("Set MONGODB_URI to a MongoDB connection string before seeding.");
 }
 
+const { PrismaClient } = prismaPackage;
 const prisma = new PrismaClient();
 const date = value => new Date(`${value}T00:00:00.000Z`);
 

@@ -74,7 +74,7 @@ For local development, start RabbitMQ with Docker:
 docker run -d --name nestly-rabbitmq --restart unless-stopped -p 5672:5672 rabbitmq:4-alpine
 ```
 
-Set `AMQP_URL`, `IMPORT_QUEUE_NAME`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, and `SMTP_FROM` in `.env.local`. Keep SMTP credentials private. Run the app and worker in separate terminals:
+Set `AMQP_URL`, `IMPORT_QUEUE_NAME`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, and `SMTP_USER` in `.env.local`; provide `SMTP_PASSWORD` or `SMTP_PASS`. Set `SMTP_FROM`, or let the worker build it from `SMTP_FROM_NAME` and `SMTP_USER`. Keep SMTP credentials private. Run the app and worker in separate terminals:
 
 ```bash
 npm run dev -- -p 3010

@@ -100,7 +100,8 @@ export async function POST(request: Request) {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(notificationEmail)) {
       return NextResponse.json({ error: "Enter a valid email address for the completion notice" }, { status: 400 });
     }
-    if (!process.env.AMQP_URL || !process.env.SMTP_HOST || !process.env.SMTP_PORT || !process.env.SMTP_FROM) {
+    const hasSender = process.env.SMTP_FROM || process.env.SMTP_USER;
+    if (!process.env.AMQP_URL || !process.env.SMTP_HOST || !process.env.SMTP_PORT || !hasSender) {
       return NextResponse.json({ error: "Background imports require RabbitMQ and SMTP settings on the server" }, { status: 503 });
     }
 
