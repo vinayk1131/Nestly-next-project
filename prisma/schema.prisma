@@ -1,0 +1,177 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Property {
+  id        Int    @id @default(autoincrement())
+  name      String @unique
+  address   String
+  city      String
+  totalBeds Int    @default(0) @map("total_beds")
+  status    String @default("Active")
+  rooms     Room[]
+
+  @@map("properties")
+}
+
+model Room {
+  id         Int      @id @default(autoincrement())
+  propertyId Int      @map("property_id")
+  name       String
+  capacity   Int
+  occupied   Int      @default(0)
+  reserved   Int      @default(0)
+  status     String   @default("Available")
+  rent       Int      @default(0)
+  property   Property @relation(fields: [propertyId], references: [id])
+
+  @@unique([propertyId, name])
+  @@map("rooms")
+}
+
+model Resident {
+  id                 Int                 @id @default(autoincrement())
+  name               String
+  phone              String              @unique
+  email              String?
+  room               String?
+  property           String?
+  status             String              @default("Active")
+  balance            Int                 @default(0)
+  checkIn            DateTime?           @map("check_in") @db.Date
+  avatar             String?
+  payments           Payment[]
+  invoices           Invoice[]
+  attendance         Attendance[]
+  leaveRequests      LeaveRequest[]
+  allocationHistories AllocationHistory[]
+
+  @@map("residents")
+}
+
+model Payment {
+  id          Int       @id @default(autoincrement())
+  residentId  Int?      @map("resident_id")
+  residentName String  @map("resident_name")
+  amount      Int
+  method      String
+  status      String    @default("Completed")
+  date        DateTime  @db.Date
+  reference   String?   @unique
+  resident    Resident? @relation(fields: [residentId], references: [id])
+
+  @@map("payments")
+}
+
+model Complaint {
+  id           Int      @id @default(autoincrement())
+  residentName String   @map("resident_name")
+  category     String
+  title        String
+  status       String   @default("Open")
+  priority     String   @default("Medium")
+  date         DateTime @db.Date
+
+  @@map("complaints")
+}
+
+model Setting {
+  key   String @id
+  value String
+
+  @@map("settings")
+}
+
+model Invoice {
+  id           Int      @id @default(autoincrement())
+  residentId   Int      @map("resident_id")
+  residentName String   @map("resident_name")
+  cycle        String
+  amount       Int
+  paidAmount   Int      @default(0) @map("paid_amount")
+  dueDate      DateTime @map("due_date") @db.Date
+  status       String   @default("Due")
+  resident     Resident @relation(fields: [residentId], references: [id])
+
+  @@unique([residentId, cycle])
+  @@map("invoices")
+}
+
+model Expense {
+  id          Int      @id @default(autoincrement())
+  category    String
+  description String
+  amount      Int
+  vendor      String   @default("")
+  date        DateTime @db.Date
+
+  @@map("expenses")
+}
+
+model Attendance {
+  id           Int      @id @default(autoincrement())
+  residentId   Int      @map("resident_id")
+  residentName String   @map("resident_name")
+  date         DateTime @db.Date
+  status       String
+  note         String   @default("")
+  resident     Resident @relation(fields: [residentId], references: [id])
+
+  @@unique([residentId, date])
+  @@map("attendance")
+}
+
+model LeaveRequest {
+  id           Int      @id @default(autoincrement())
+  residentId   Int      @map("resident_id")
+  residentName String   @map("resident_name")
+  fromDate     DateTime @map("from_date") @db.Date
+  toDate       DateTime @map("to_date") @db.Date
+  reason       String
+  status       String   @default("Pending")
+  createdAt    DateTime @map("created_at") @db.Timestamptz
+  resident     Resident @relation(fields: [residentId], references: [id])
+
+  @@map("leave_requests")
+}
+
+model Visitor {
+  id           Int       @id @default(autoincrement())
+  visitorName  String    @map("visitor_name")
+  residentName String    @map("resident_name")
+  phone        String    @default("")
+  purpose      String    @default("")
+  entryTime    DateTime  @map("entry_time") @db.Timestamptz
+  exitTime     DateTime? @map("exit_time") @db.Timestamptz
+  status       String    @default("Inside")
+
+  @@map("visitors")
+}
+
+model AllocationHistory {
+  id           Int       @id @default(autoincrement())
+  residentId   Int       @map("resident_id")
+  action       String
+  fromProperty String?   @map("from_property")
+  fromRoom     String?   @map("from_room")
+  toProperty   String?   @map("to_property")
+  toRoom       String?   @map("to_room")
+  createdAt    DateTime  @map("created_at") @db.Timestamptz
+  resident     Resident  @relation(fields: [residentId], references: [id])
+
+  @@map("allocation_history")
+}
+
+model Announcement {
+  id        Int      @id @default(autoincrement())
+  title     String
+  message   String
+  audience  String   @default("All residents")
+  createdAt DateTime @map("created_at") @db.Timestamptz
+
+  @@map("announcements")
+}
